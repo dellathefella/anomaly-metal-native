@@ -11,6 +11,7 @@
 // p4: the monolith luabind fork keeps return_reference_to in an opt-in header
 // (not pulled by lua_include.hpp) and in namespace luabind (no policy nested ns).
 #include "luabind/return_reference_to_policy.hpp"
+#include "luabind/error.hpp"
 #include <boost/mpl/arg.hpp> // p4: fork takes boost::arg<N> at the call site
 #include "xrCore/Threading/ScopeLock.hpp"
 
@@ -19,6 +20,17 @@
 #else
 #define MDB
 #endif
+
+// p6: luabind's no-exceptions path calls std::terminate() on a Lua error with
+// no message. The GL/DX9 scripting mirror installs LuaError from xrGame, but
+// the renderer dylibs don't link against xrGame (an extern here made
+// xrRender_METAL fail to dlopen). Log the message locally instead.
+static void MtlLuaError(lua_State* L)
+{
+    const char* msg = lua_tostring(L, -1);
+    fprintf(stderr, "! xrMetal lua error: %s\n", msg ? msg : "(no message)");
+    fflush(stderr);
+}
 
 namespace xray::render::RENDER_NAMESPACE
 {
@@ -424,6 +436,11 @@ void CResourceManager::LS_Load()
     };
     // clang-format on
 
+    // p6: without an error callback luabind's no-exceptions path calls
+    // std::terminate() on any Lua error with no message (the GL/DX9 scripting
+    // mirror installs LuaError here).
+    if (0 == luabind::get_error_callback())
+        luabind::set_error_callback(MtlLuaError);
     ScriptEngine.init(exporterFunc, false);
     // load shaders
     MtlMaterializeShaderSources(); // archive-only sources -> loose files, before the listing below
@@ -567,7 +584,24 @@ ShaderElement* CBlender_Compile::_lua_Compile(LPCSTR namesp, LPCSTR name)
     functor<void> element = object_cast<functor<void>>(shader[name]);
     bool bFirstPass = false;
     adopt_compiler ac = adopt_compiler(this, bFirstPass);
-    element(ac, t_0, t_1, t_d);
+    try
+    {
+        element(ac, t_0, t_1, t_d);
+    }
+    catch (const char* msg)
+    {
+        fprintf(stderr, "! xrMetal lua compile error in %s|%s: %s\n", namesp ? namesp : "?",
+                name ? name : "?", msg ? msg : "?");
+        fflush(stderr);
+        throw;
+    }
+    catch (const std::exception& e)
+    {
+        fprintf(stderr, "! xrMetal lua compile error in %s|%s: %s\n", namesp ? namesp : "?",
+                name ? name : "?", e.what());
+        fflush(stderr);
+        throw;
+    }
     r_End();
     ShaderElement* _r = RImplementation.Resources->_CreateElement(std::move(E));
     return _r;

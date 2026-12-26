@@ -7,6 +7,10 @@ Log:         engine/harness/logs/metal_<tag>.log
 
 Same evidence gate as quickshot2, plus console cvars applied right after the
 level load so a probe can toggle engine features (water SSR, sun shafts, ...).
+
+Hardening: every wait is bounded by wall-clock time and the engine process is
+checked each iteration. A crash/exit at any point aborts immediately with the
+exit status instead of letting the harness spin through its iteration budget.
 """
 import os, sys, time, subprocess
 
@@ -55,17 +59,44 @@ logfd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
 p = subprocess.Popen([binpath, "-nointro", "-renderer", "metal", "-mcp"],
                      cwd=cwd, stdout=logfd, stderr=logfd, env=env)
 
-for i in range(60):
+
+def engine_exited(where):
+    rc = p.poll()
+    if rc is not None:
+        print("ENGINE EXITED during %s: rc=%s (log %s)" % (where, rc, log), flush=True)
+        subprocess.run(["pkill", "-9", "-x", "xr_3da"])
+        sys.exit(2)
+
+
+def wait_for(where, seconds, step, fn):
+    """Poll fn() until it returns truthy or the wall-clock deadline passes."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        engine_exited(where)
+        if fn():
+            return True
+        time.sleep(step)
+    return False
+
+
+# wait for the control server (bounded)
+def ping_ok():
     out = mcp("ping", 4)
-    if out and out[0].startswith("pong"):
-        break
-    time.sleep(2)
+    return bool(out and out[0].startswith("pong"))
+
+
+if not wait_for("startup/ping", 120, 2, ping_ok):
+    print("NOT VERIFIED: MCP did not answer within 120s", flush=True)
+    engine_exited("startup/ping")
+    subprocess.run(["pkill", "-9", "-x", "xr_3da"])
+    sys.exit(3)
 
 mcp("exec snd_volume_eff 0")
 mcp("exec snd_volume_music 0")
 print("ga:", mcp("exec g_always_active 1"), flush=True)
 time.sleep(2)
-print("l1:", mcp("exec start server(player - autosave/single/alife/load) client(localhost)"), flush=True)
+save = env.get("XR_SAVE", "autosave")
+print("l1:", mcp("exec start server(player - %s/single/alife/load) client(localhost)" % save), flush=True)
 time.sleep(10)
 print("l2:", mcp("exec snd_volume_eff 0"), flush=True)
 for e in execs:
@@ -82,7 +113,10 @@ def parse(s):
 
 
 verified = False
-for i in range(90):
+
+
+def verify_ok():
+    global verified
     out = mcp("state", 6)
     line = out[-1] if out else ""
     d = parse(line)
@@ -97,13 +131,14 @@ for i in range(90):
             print("tap:", mcp("key RETURN"), flush=True)
         elif fps > 5 and frame > 4500:
             verified = True
-            break
-    time.sleep(4)
+            return True
+    return False
 
-if not verified:
+
+if not wait_for("level load", 360, 4, verify_ok):
     print("NOT VERIFIED", flush=True)
 else:
-    for i in range(60):
+    def frame_ok():
         out = mcp("state", 6)
         line = out[-1] if out else ""
         d = parse(line)
@@ -113,8 +148,10 @@ else:
             frame = 0
         if frame >= 6800:
             print("wait:", line, flush=True)
-            break
-        time.sleep(3)
+            return True
+        return False
+
+    wait_for("frame warmup", 180, 3, frame_ok)
     # optional: tilt the camera up so the sky is in frame (XR_LOOKUP=1)
     if env.get("XR_LOOKUP") == "1":
         print("lookup:", mcp("mouse_move 0 -400", 8), flush=True)

@@ -7,6 +7,10 @@ Log:         engine/harness/logs/metal_<tag>.log
 
 Evidence standard: in_game=1, level=k00_marsh, precache=0, fps>5, frame>4500.
 No mouse nudges once loaded (they rotate the player camera).
+
+Hardening: every wait is bounded by wall-clock time and the engine process is
+checked each iteration. A crash/exit at any point aborts immediately with the
+exit status instead of letting the harness spin through its iteration budget.
 """
 import os, sys, time, subprocess
 
@@ -43,12 +47,37 @@ logfd = os.open(log, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o644)
 p = subprocess.Popen([binpath, "-nointro", "-renderer", "metal", "-mcp"],
                      cwd=cwd, stdout=logfd, stderr=logfd, env=env)
 
-# wait for the control server
-for i in range(60):
+
+def engine_exited(where):
+    rc = p.poll()
+    if rc is not None:
+        print("ENGINE EXITED during %s: rc=%s (log %s)" % (where, rc, log), flush=True)
+        subprocess.run(["pkill", "-9", "-x", "xr_3da"])
+        sys.exit(2)
+
+
+def wait_for(where, seconds, step, fn):
+    """Poll fn() until it returns truthy or the wall-clock deadline passes."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        engine_exited(where)
+        if fn():
+            return True
+        time.sleep(step)
+    return False
+
+
+# wait for the control server (bounded)
+def ping_ok():
     out = mcp("ping", 4)
-    if out and out[0].startswith("pong"):
-        break
-    time.sleep(2)
+    return bool(out and out[0].startswith("pong"))
+
+
+if not wait_for("startup/ping", 120, 2, ping_ok):
+    print("NOT VERIFIED: MCP did not answer within 120s", flush=True)
+    engine_exited("startup/ping")
+    subprocess.run(["pkill", "-9", "-x", "xr_3da"])
+    sys.exit(3)
 
 mcp("exec snd_volume_eff 0")
 mcp("exec snd_volume_music 0")
@@ -69,7 +98,10 @@ def parse(s):
 
 
 verified = False
-for i in range(90):
+
+
+def verify_ok():
+    global verified
     out = mcp("state", 6)
     line = out[-1] if out else ""
     d = parse(line)
@@ -84,24 +116,27 @@ for i in range(90):
             print("tap:", mcp("key RETURN"), flush=True)
         elif fps > 5 and frame > 4500:
             verified = True
-            break
-    time.sleep(4)
+            return True
+    return False
 
-if not verified:
+
+if not wait_for("level load", 360, 4, verify_ok):
     print("NOT VERIFIED", flush=True)
 else:
-    for i in range(60):
+    def frame_ok():
         out = mcp("state", 6)
         line = out[-1] if out else ""
         d = parse(line)
         try:
-            frame = int(d.get("frame", "0"))
+            frame = int(d.get("frame", 0))
         except ValueError:
             frame = 0
         if frame >= 6800:
             print("wait:", line, flush=True)
-            break
-        time.sleep(3)
+            return True
+        return False
+
+    wait_for("frame warmup", 180, 3, frame_ok)
     print("shot:", mcp("screenshot %s_ing" % tag), flush=True)
     time.sleep(2)
     print("shot2:", mcp("screenshot %s_ing2" % tag), flush=True)

@@ -58,7 +58,13 @@ Verified in-game on `k00_marsh` (day, night and storm weather):
   shadow casters are not occlusion-culled.
 - The sun flare still draws with a placeholder pixel shader.
 - Lightning, particles, wallmarks and thermal/scope second-viewport effects have
-  not been individually verified.
+  not been individually verified. Anomaly's `particles\*` l_shader aliases are
+  deployed into `gamedata/shaders/r2/` from `engine/data/shader-overlay/r2-extra/`.
+- Fixed in the current tree: the right-edge black band (transposed `Fmatrix`
+  constants), the empty sun/shadow path (depth-compare sampler guard, shadow VS
+  `w=1`, cascade clip-z remap, pass constant-table assignment), and the
+  storm-weather dark sky (data-correct). Verified in-game with
+  `XR_P5_FORCE_SUN=1`.
 
 ## Settings
 
@@ -140,6 +146,18 @@ All are environment variables and off by default.
 | `XR_METAL_DRAWDIAG=1` | Enable the per-draw histogram/state probes. |
 | `XR_P5_CONSTPS=<ps substr>` | Replace a pixel shader's output with solid red. |
 | `XR_P5_SHADOW1`, `XR_P5_MAT1`, `XR_P5_LMAP1` | Neutralise the shadow / material / light-map term in light shaders. |
+| `XR_P5_NOSHADOW`, `XR_P5_NOMATERIAL`, `XR_P5_NOLMAP`, `XR_P5_NOLUM`, `XR_P5_NOLIGHT` | Neutralise the whole shadow / material / light-map / luminance / light term in the accum-sun PS. |
+| `XR_P5_FORCE_SUN=1` | Override the sun colour/direction when the weather has no sun (storm), for sun-path tests. |
+| `XR_P5_POSTACC=1\|2` | 1: dump the post-accum RT after the sun pass; 2: also write it to `/tmp/rtdump/accum_post.rgba` (8-byte RGBA16F). |
+| `XR_P5_ACCFILL=1`, `XR_P5_ACCSCALE=<f>`, `XR_P5_ACCOUT=<0\|1\|2>` | Fill the accum RT with a constant / scale its output / replace its output with a constant. |
+| `XR_P5_ACCDUMP=<n>` | Dump the accum RT every `n` frames to `/tmp/rtdump/accum_post.rgba`. |
+| `XR_P5_NOPP=1`, `XR_P5_NOBLOOM=1`, `XR_P5_NOLUM=1`, `XR_P5_NOSKY=1` | Skip post-processing / bloom / luminance / sky passes. |
+| `XR_P5_SUNMASK=1`, `XR_P5_SUNMASK2=1`, `XR_P5_SUNMASK3=1` | Accum-sun PS output oracles (sun mask, cuboid mask, shadow mask). |
+| `XR_P5_SKYZ=1`, `XR_P5_SKYZ2=1`, `XR_P5_SKYCONST=1` | Sky2 VS clip-z oracles and constant sky output. |
+| `XR_P5_SKYDUMP=1`, `XR_P5_SKYTEX=<name>` | Dump the sky cubemap / log the sky texture binding. |
+| `XR_P5_SUNMASK`, `XR_P5_SUNMASK2`, `XR_P5_SUNMASK3` | (see above) |
+| `XR_P5_ACCDBG`, `XR_P5_ACCDBG2` | Log accum-sun CB values / PS output per frame. |
+| `XR_P5_POSTACC=2` | (see above) |
 | `XR_METAL_RAWX2=1` | Re-enable the old (incorrect) ×2 scaling of raw integer vertex attributes. |
 
 `mtlRuntime.mm` and `mtlShaderCompile.mm` still contain many older one-off
@@ -151,7 +169,7 @@ their variable is set, and are due for removal.
 - `src/LayersMetal/xrRenderMetal/mtlRuntime.mm` — pass manager, encoders, draw path
 - `src/LayersMetal/xrRenderMetal/mtlShaderCompile.mm` — MSL patches, stage alignment
 - `src/LayersMetal/mtl_dx9_translate.cpp` — DX9 HLSL → SM6 HLSL rewrites
-- `src/LayersMetal/mtl_device.mm`, `mtl_state.mm` — device, textures, state cache
+- `src/LayersMetal/mtl_device.mm`, `mtlState.mm` — device, textures, state cache
 - `src/LayersMetal/xrRenderPC_Metal/` — renderer backend (targets, sun, shader loading)
 - `src/LayersOGL/xrRender_R2/`, `src/LayersOGL/xrRender/` — shared deferred renderer
 - `data/shader-overlay/r2-extra/` — port-side shaders layered over the r2 tree

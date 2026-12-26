@@ -582,6 +582,17 @@ static std::string MtlPatchShadowDref(const std::string& msl, const char* name)
 // p6 streak hunt: XR_P5_NOSHADOW=1 neutralizes every shadow-map tap in the
 // accum-sun PS (s_smap.sample_compare(...) -> 1.0). The accum RT is the proven
 // streak source (FILLRT=accum removes them); this isolates the shadow path.
+// p6 probe audit: log when an env-gated probe patch actually changed the MSL,
+// so a stale regex (silent no-op) is visible in the log instead of looking like
+// a negative result.
+static std::string MtlPatchDone(const std::string& before, std::string after, const char* name,
+                                const char* tag)
+{
+	if (after != before)
+		fprintf(stderr, "- xrMetal patch: %s %s (changed)\n", name ? name : "?", tag);
+	return after;
+}
+
 static std::string MtlPatchNoShadow(const std::string& msl, const char* name)
 {
 	if (!getenv("XR_P5_NOSHADOW") || !name || !strstr(name, "accum_sun"))
@@ -590,7 +601,7 @@ static std::string MtlPatchNoShadow(const std::string& msl, const char* name)
 	// parens, so a flat [^)]* stops early and emits invalid MSL.
 	static const std::regex cmpRe(
 	    R"(s_smap\.sample_compare\(s_smap_smplr, [^)]*float2\([^)]*\)[^)]*\))");
-	return std::regex_replace(msl, cmpRe, "1.0");
+	return MtlPatchDone(msl, std::regex_replace(msl, cmpRe, "1.0"), name, "noshadow");
 }
 
 // p6 streak hunt: XR_P5_NOMATERIAL=1 neutralizes the accum-sun PS material 3D
@@ -603,7 +614,7 @@ static std::string MtlPatchNoMaterial(const std::string& msl, const char* name)
 	// s_material.sample(sampler, float3(...)) — nested float3()/normalize()
 	// parens; match the whole call.
 	static const std::regex matRe(R"(s_material\.sample\(s_material_smplr, float3\(.*?\)\))");
-	return std::regex_replace(msl, matRe, "float4(1.0)");
+	return MtlPatchDone(msl, std::regex_replace(msl, matRe, "float4(1.0)"), name, "nomaterial");
 }
 
 // p6 streak hunt: XR_P5_NOACCOUT=1 forces the accum-sun PS output to a constant
@@ -614,7 +625,8 @@ static std::string MtlPatchNoAccOut(const std::string& msl, const char* name)
 	if (!getenv("XR_P5_NOACCOUT") || !name || !strstr(name, "accum_sun"))
 		return msl;
 	static const std::regex outRe(R"(out\.out_var_SV_TARGET = [^;]*;)");
-	return std::regex_replace(msl, outRe, "out.out_var_SV_TARGET = float4(1.0);");
+	return MtlPatchDone(msl, std::regex_replace(msl, outRe, "out.out_var_SV_TARGET = float4(1.0);"),
+	                    name, "noaccout");
 }
 
 // p6 streak hunt: XR_P5_NOMASK=1 forces the accum-mask PS (accum_direct_blend)
@@ -625,7 +637,8 @@ static std::string MtlPatchNoMask(const std::string& msl, const char* name)
 	if (!getenv("XR_P5_NOMASK") || !name || !strstr(name, "accum_mask"))
 		return msl;
 	static const std::regex outRe(R"(out\.out_var_SV_TARGET = [^;]*;)");
-	return std::regex_replace(msl, outRe, "out.out_var_SV_TARGET = float4(1.0);");
+	return MtlPatchDone(msl, std::regex_replace(msl, outRe, "out.out_var_SV_TARGET = float4(1.0);"),
+	                    name, "nomask");
 }
 
 // p6 streak hunt: XR_P5_NOMASKVS=1 forces the accum-mask VS clip position to a
@@ -636,8 +649,10 @@ static std::string MtlPatchNoMaskVs(const std::string& msl, const char* name)
 	if (!getenv("XR_P5_NOMASKVS") || !name || !strstr(name, "accum_mask"))
 		return msl;
 	static const std::regex posRe(R"(out\.gl_Position = [^;]*;)");
-	return std::regex_replace(msl, posRe,
-	                          "out.gl_Position = float4(in.in_var_POSITION.xy, 0.0, 1.0);");
+	return MtlPatchDone(msl,
+	                    std::regex_replace(msl, posRe,
+	                                       "out.gl_Position = float4(in.in_var_POSITION.xy, 0.0, 1.0);"),
+	                    name, "nomaskvs");
 }
 
 // p6 streak hunt: XR_P5_NOACCUM=1 replaces the combine PS accum sample with
@@ -648,7 +663,7 @@ static std::string MtlPatchNoAccum(const std::string& msl, const char* name)
 	if (!getenv("XR_P5_NOACCUM") || !name || !strstr(name, "combine"))
 		return msl;
 	static const std::regex accRe(R"(s_accumulator\.sample\([^)]*\))");
-	return std::regex_replace(msl, accRe, "float4(0.0)");
+	return MtlPatchDone(msl, std::regex_replace(msl, accRe, "float4(0.0)"), name, "noaccum");
 }
 
 // The Metal port draws the sun as the R3-style light cuboid (accum_sun.vs:
@@ -883,7 +898,7 @@ static std::string MtlPatchNoLight(const std::string& msl, const char* name)
 	// s_material.sample(sampler, float3(...)) — nested float3()/normalize()
 	// parens; match the whole call.
 	static const std::regex matRe(R"(s_material\.sample\(s_material_smplr, float3\(.*?\)\))");
-	return std::regex_replace(msl, matRe, "float4(1.0)");
+	return MtlPatchDone(msl, std::regex_replace(msl, matRe, "float4(1.0)"), name, "nolight");
 }
 
 // p6 streak hunt: XR_P5_POSW=1 forces the terrain VS position w to 1.0.
@@ -961,9 +976,13 @@ bool MetalCompileStage(MtlStageRefl& out, std::string* outMsl, char target, cons
 	res.msl = MtlPatchSkyConst(res.msl, name);
 	res.msl = MtlPatchSunScreenUV(res.msl, name);
 	res.msl = MtlPatchLightOracles(res.msl, name);
-	fprintf(stderr, "- xrMetal refl: %s cbSize=%u uniforms=%u resources=%u inputs=%u\n", name,
-	        refl.cbufferSize, (unsigned)refl.uniforms.size(), (unsigned)refl.resources.size(),
-	        (unsigned)refl.inputs.size());
+	// p6 probe audit: the per-shader reflection dump is ~1 line per compile; gate
+	// it behind XR_METAL_REFLDBG so startup logs stay readable.
+	static const bool s_reflDbg = getenv("XR_METAL_REFLDBG") != nullptr;
+	if (s_reflDbg)
+		fprintf(stderr, "- xrMetal refl: %s cbSize=%u uniforms=%u resources=%u inputs=%u\n", name,
+		        refl.cbufferSize, (unsigned)refl.uniforms.size(), (unsigned)refl.resources.size(),
+		        (unsigned)refl.inputs.size());
 	// p6 streak hunt: XR_METAL_REFLDBG=<substr> dumps every uniform's
 	// offset/size/stride/elements for shaders whose name contains substr.
 	// The detail VS indexes a large float4 array; a wrong element stride
@@ -1698,9 +1717,11 @@ bool MtlAlignV2PStages(const MtlStageRefl& vs, const MtlStageRefl& ps, MtlStageR
 	for (size_t i = 0; i < pf.size(); i++)
 		if (psWiden[i])
 			nWiden++;
-	fprintf(stderr, "- xrMetal V2P aligned pair %s + %s: remaps=%u added=%u widened=%u\n",
-	        vs.name.c_str(), ps.name.c_str(), (unsigned)nRemap, (unsigned)added.size(),
-	        (unsigned)nWiden);
+	static const bool s_v2pDbg = getenv("XR_METAL_REFLDBG") != nullptr;
+	if (s_v2pDbg)
+		fprintf(stderr, "- xrMetal V2P aligned pair %s + %s: remaps=%u added=%u widened=%u\n",
+		        vs.name.c_str(), ps.name.c_str(), (unsigned)nRemap, (unsigned)added.size(),
+		        (unsigned)nWiden);
 	fflush(stderr);
 	return true;
 }

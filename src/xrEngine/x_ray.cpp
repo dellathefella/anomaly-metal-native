@@ -328,15 +328,22 @@ void CheckPrivilegySlowdown()
 
 LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
 {
+	// p6: an empty/missing string-table entry used to reach ucnv_toUChars with
+	// a zero-sized vector (&converted[0] == null) and crash at startup.
+	if (!input || !*input)
+		return input ? input : "";
 	UErrorCode errorCode = U_ZERO_ERROR;
 	UConverter *conv_from = ucnv_open("cp1251", &errorCode);
 	R_ASSERT3(conv_from, "[Discord RPC] Error creating UConverter!\n", std::to_string(errorCode).c_str());
 
-	std::vector<UChar> converted(strlen(input) * 2);
-	int32_t conv_len = ucnv_toUChars(conv_from, &converted[0], converted.size(), input, strlen(input), &errorCode);
+	const size_t inLen = strlen(input);
+	std::vector<UChar> converted(inLen * 2 + 1);
+	int32_t conv_len = ucnv_toUChars(conv_from, converted.data(), (int32_t)converted.size(), input,
+	                                 (int32_t)inLen, &errorCode);
 	if (errorCode != U_ZERO_ERROR)
 	{
 		Msg("[Discord RPC] Failed to convert string! (%s)", std::to_string(errorCode).c_str());
+		ucnv_close(conv_from);
 		return input;
 	}
 
@@ -346,21 +353,25 @@ LPCSTR xr_ToUTF8(LPCSTR input, int max_length)
 	// needs to be static so the data buffer is still valid after this function returns
 	static std::string g;
 	g.clear();
+	if (converted.empty())
+		return g.c_str();
 
-	g.resize(converted.size() * 4);
+	g.resize(converted.size() * 4 + 1);
 
 	UConverter *conv_u8 = ucnv_open("UTF-8", &errorCode);
-	int32_t u8_len = ucnv_fromUChars(conv_u8, &g[0], g.size(), &converted[0], converted.size(), &errorCode);
+	int32_t u8_len = ucnv_fromUChars(conv_u8, g.data(), (int32_t)g.size(), converted.data(),
+	                                 (int32_t)converted.size(), &errorCode);
 	if (errorCode != U_ZERO_ERROR)
 	{
 		Msg("[Discord RPC] Failed to convert string! (%s)", std::to_string(errorCode).c_str());
+		ucnv_close(conv_u8);
 		return input;
 	}
 
 	g.resize(_min(u8_len, max_length));
 	ucnv_close(conv_u8);
 
-	return g.data();
+	return g.c_str();
 }
 
 //Discord Rich Presence - Rezy ------------------------------------------------

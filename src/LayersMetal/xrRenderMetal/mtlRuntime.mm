@@ -6330,101 +6330,6 @@ namespace
 		// p5: TranslateTopology emits the pass-manager encoding
 		// (0=point,1=linelist,2=linestrip,3=trilist,4=tristrip,5=trifan) —
 		// NOT MTLPrimitiveType (whose 3 is TRIANGLESTRIP). Map explicitly.
-		MTLPrimitiveType pt;
-		switch (topology)
-		{
-		case 0: pt = MTLPrimitiveTypePoint; break;
-		case 1: pt = MTLPrimitiveTypeLine; break;
-		case 2: pt = MTLPrimitiveTypeLineStrip; break;
-		case 3: pt = MTLPrimitiveTypeTriangle; break;
-		case 4: pt = MTLPrimitiveTypeTriangleStrip; break;
-		case 5: // D3DPT_TRIANGLEFAN -> triangle-list expansion (no Metal fan)
-		{
-			const uint32_t fanVerts = primCount; // fan vertex count (faces+2)
-			if (fanVerts < 3)
-			{
-				g_dbgFanDrop++;
-				static int s_fd_logged = 0;
-				if (s_fd_logged++ < 8)
-					Log("! xrRenderMetal: degenerate fan dropped: primCount=%u idx=%d pair=%s "
-					    "vb=%p stride=%u",
-					    primCount, indexed, pair ? pair->name.c_str() : "stage", ds.vb,
-					    ds.vbStride);
-				return false;
-			}
-			const uint32_t faces = fanVerts - 2;
-			const uint32_t idxCount = faces * 3;
-			if (indexed)
-			{
-				if (!ds.ib)
-				{
-					g_dbgDrawNoIb++;
-					return false;
-				}
-				const uint16_t* s =
-				    (const uint16_t*)[(id<MTLBuffer>)(__bridge id<MTLBuffer>)ds.ib contents];
-				s += startI;
-				static id<MTLBuffer> fanScratch = nil;
-				const NSUInteger need = idxCount * sizeof(uint16_t);
-				if (!fanScratch || [fanScratch length] < need)
-					fanScratch = [(id<MTLDevice>)(__bridge id<MTLDevice>)pm.dev->Device()
-						newBufferWithLength:(need < 262144 ? (NSUInteger)262144 : need * 2)
-						            options:MTLResourceStorageModeShared];
-				uint16_t* d = (uint16_t*)[fanScratch contents];
-				for (uint32_t f = 0; f < faces; f++)
-				{
-					d[f * 3 + 0] = s[0];
-					d[f * 3 + 1] = s[f + 1];
-					d[f * 3 + 2] = s[f + 2];
-				}
-				[pm.enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-				                   indexCount:idxCount
-				                    indexType:MTLIndexTypeUInt16
-				                  indexBuffer:fanScratch
-				            indexBufferOffset:0
-				                instanceCount:1
-				                   baseVertex:(NSInteger)baseV
-				                 baseInstance:0];
-				g_dbgDrawOK++;
-				g_dbgFanOK++;
-				return true;
-			}
-			// Unindexed: identity fan pattern (0, f+1, f+2), built once/cap.
-			static id<MTLBuffer> fanIB = nil;
-			static uint32_t fanCap = 0; // faces capacity
-			if (!fanIB || faces > fanCap)
-			{
-				const uint32_t cap = faces > 21844 ? faces + 1024 : 21844;
-				fanIB = [(id<MTLDevice>)(__bridge id<MTLDevice>)pm.dev->Device()
-					newBufferWithLength:(NSUInteger)cap * 3 * sizeof(uint16_t)
-					            options:MTLResourceStorageModeShared];
-				uint16_t* d = (uint16_t*)[fanIB contents];
-				for (uint32_t f = 0; f < cap; f++)
-				{
-					d[f * 3 + 0] = 0;
-					d[f * 3 + 1] = (uint16_t)(f + 1);
-					d[f * 3 + 2] = (uint16_t)(f + 2);
-				}
-				fanCap = cap;
-			}
-			[pm.enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
-			                   indexCount:idxCount
-			                    indexType:MTLIndexTypeUInt16
-			                  indexBuffer:fanIB
-			            indexBufferOffset:0
-			                instanceCount:1
-			                   baseVertex:(NSInteger)startV
-			                 baseInstance:0];
-			g_dbgDrawOK++;
-			g_dbgFanOK++;
-			return true;
-		}
-		default:
-			static int s_fan_logged = 0;
-			if (s_fan_logged++ < 4)
-				Log("! xrRenderMetal: unknown topology %u in draw", topology);
-			return false;
-		}
 		// p5 launch244: does the sun accum cuboid/mask reach the encoder?
 		if (pair && strstr(pair->name.c_str(), "accum_sun"))
 		{
@@ -6527,6 +6432,101 @@ namespace
 				Log("- p5 strb: n=%d zb=%p fmt=%ld", s_adN, pm.zb,
 				    zt ? (long)zt.pixelFormat : -1L);
 			}
+		}
+		MTLPrimitiveType pt;
+		switch (topology)
+		{
+		case 0: pt = MTLPrimitiveTypePoint; break;
+		case 1: pt = MTLPrimitiveTypeLine; break;
+		case 2: pt = MTLPrimitiveTypeLineStrip; break;
+		case 3: pt = MTLPrimitiveTypeTriangle; break;
+		case 4: pt = MTLPrimitiveTypeTriangleStrip; break;
+		case 5: // D3DPT_TRIANGLEFAN -> triangle-list expansion (no Metal fan)
+		{
+			const uint32_t fanVerts = primCount; // fan vertex count (faces+2)
+			if (fanVerts < 3)
+			{
+				g_dbgFanDrop++;
+				static int s_fd_logged = 0;
+				if (s_fd_logged++ < 8)
+					Log("! xrRenderMetal: degenerate fan dropped: primCount=%u idx=%d pair=%s "
+					    "vb=%p stride=%u",
+					    primCount, indexed, pair ? pair->name.c_str() : "stage", ds.vb,
+					    ds.vbStride);
+				return false;
+			}
+			const uint32_t faces = fanVerts - 2;
+			const uint32_t idxCount = faces * 3;
+			if (indexed)
+			{
+				if (!ds.ib)
+				{
+					g_dbgDrawNoIb++;
+					return false;
+				}
+				const uint16_t* s =
+				    (const uint16_t*)[(id<MTLBuffer>)(__bridge id<MTLBuffer>)ds.ib contents];
+				s += startI;
+				static id<MTLBuffer> fanScratch = nil;
+				const NSUInteger need = idxCount * sizeof(uint16_t);
+				if (!fanScratch || [fanScratch length] < need)
+					fanScratch = [(id<MTLDevice>)(__bridge id<MTLDevice>)pm.dev->Device()
+						newBufferWithLength:(need < 262144 ? (NSUInteger)262144 : need * 2)
+						            options:MTLResourceStorageModeShared];
+				uint16_t* d = (uint16_t*)[fanScratch contents];
+				for (uint32_t f = 0; f < faces; f++)
+				{
+					d[f * 3 + 0] = s[0];
+					d[f * 3 + 1] = s[f + 1];
+					d[f * 3 + 2] = s[f + 2];
+				}
+				[pm.enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+				                   indexCount:idxCount
+				                    indexType:MTLIndexTypeUInt16
+				                  indexBuffer:fanScratch
+				            indexBufferOffset:0
+				                instanceCount:1
+				                   baseVertex:(NSInteger)baseV
+				                 baseInstance:0];
+				g_dbgDrawOK++;
+				g_dbgFanOK++;
+				return true;
+			}
+			// Unindexed: identity fan pattern (0, f+1, f+2), built once/cap.
+			static id<MTLBuffer> fanIB = nil;
+			static uint32_t fanCap = 0; // faces capacity
+			if (!fanIB || faces > fanCap)
+			{
+				const uint32_t cap = faces > 21844 ? faces + 1024 : 21844;
+				fanIB = [(id<MTLDevice>)(__bridge id<MTLDevice>)pm.dev->Device()
+					newBufferWithLength:(NSUInteger)cap * 3 * sizeof(uint16_t)
+					            options:MTLResourceStorageModeShared];
+				uint16_t* d = (uint16_t*)[fanIB contents];
+				for (uint32_t f = 0; f < cap; f++)
+				{
+					d[f * 3 + 0] = 0;
+					d[f * 3 + 1] = (uint16_t)(f + 1);
+					d[f * 3 + 2] = (uint16_t)(f + 2);
+				}
+				fanCap = cap;
+			}
+			[pm.enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle
+			                   indexCount:idxCount
+			                    indexType:MTLIndexTypeUInt16
+			                  indexBuffer:fanIB
+			            indexBufferOffset:0
+			                instanceCount:1
+			                   baseVertex:(NSInteger)startV
+			                 baseInstance:0];
+			g_dbgDrawOK++;
+			g_dbgFanOK++;
+			return true;
+		}
+		default:
+			static int s_fan_logged = 0;
+			if (s_fan_logged++ < 4)
+				Log("! xrRenderMetal: unknown topology %u in draw", topology);
+			return false;
 		}
 		if (indexed)
 		{

@@ -33,7 +33,9 @@ The first launch compiles every shader and is slow; later launches load from
 
 Verified in-game on `k00_marsh` (day, night and storm weather):
 
-- World geometry, terrain texturing, grass, water, sky, fog, sun and sun shafts
+- World geometry, terrain texturing, grass, water, sky, fog, sun, sun shafts and
+  cascade sun shadows (verified with `XR_P5_FORCE_SUN=1`; the storm weather
+  legitimately has no sun)
 - Auto-exposure and bloom, stable while the camera moves
 - Dynamic objects: NPCs, mutants, items, physics props, attached weapons
 - First-person hands and weapons, aiming, tracers and hit sparks
@@ -77,7 +79,17 @@ touching the backend.
   offsets under `USE_METAL`.
 - **Hardware shadow compare is explicit.** D3D9 compared implicitly when a depth
   texture was sampled; the MSL is patched to `depth2d` + `sample_compare`
-  (`MtlPatchShadowDref` in `mtlShaderCompile.mm`).
+  (`MtlPatchShadowDref` in `mtlShaderCompile.mm`). The sampler state's compare
+  function must be mapped from D3D's 1..8 enum (`MtlMapCompare` in
+  `mtl_device.mm`) — passing the raw value made Metal reject the sampler and
+  every shadow tap read 0. The cascade shadow VS also needs `w=1` for the
+  FLOAT3 POSITION decl (the shadow map now rasterizes real depths) and the
+  cascade ortho emits GL-style clip z in [-1,1], so `shadow_direct_*.vs` is
+  patched to remap z to [0,1] for Metal's depth range.
+- **Pass constant tables are built by the Metal recorder.** The GL/DX9
+  `r_Pass` path ends with `dest.constants = _CreateConstantTable(ctable)`; the
+  Metal mirror `r_Pass_Metal` must do the same, otherwise every pass's PS
+  constant block is empty and the accum-sun PS reads `Ldynamic_color = 0`.
 - **Vertex inputs are typed.** SM3 treated every input as float. Integer inputs
   fed from normalized formats are rewritten to float in the translator; raw
   `SHORT`/`UBYTE` formats arrive unscaled, exactly as on D3D9.

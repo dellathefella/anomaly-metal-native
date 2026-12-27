@@ -42,6 +42,18 @@ namespace xray::render::RENDER_NAMESPACE
 #define     r2_RT_bloom1        "$user$bloom1"
 #define     r2_RT_bloom2        "$user$bloom2"
 
+// Anomaly post-processing chain (SMAA / DoF / gasmask / blur)
+#define     r2_RT_pp_bloom      "$user$pp_bloom"
+#define     r2_RT_blur_2        "$user$blur_2"
+#define     r2_RT_blur_4        "$user$blur_4"
+#define     r2_RT_blur_8        "$user$blur_8"
+#define     r2_RT_blur_h_2      "$user$blur_h_2"
+#define     r2_RT_blur_h_4      "$user$blur_h_4"
+#define     r2_RT_blur_h_8      "$user$blur_h_8"
+#define     r2_RT_smaa_edgetex  "$user$smaa_edgetex"
+#define     r2_RT_smaa_blendtex "$user$smaa_blendtex"
+#define     r2_RT_dof           "$user$dof"
+
 #define     r2_RT_luminance_t64 "$user$lum_t64"     // --- temp
 #define     r2_RT_luminance_t8  "$user$lum_t8"      // --- temp
 

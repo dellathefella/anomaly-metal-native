@@ -73,6 +73,12 @@ public:
     ref_rt rt_Generic_2; // 32bit		(r,g,b,a)				// post-process, intermidiate results, etc.
     ref_rt rt_Bloom_1; // 32bit, dim/4	(r,g,b,?)
     ref_rt rt_Bloom_2; // 32bit, dim/4	(r,g,b,?)
+    // Anomaly PP chain (SMAA / DoF / gasmask / blur)
+    ref_rt rt_pp_bloom;
+    ref_rt rt_blur_2, rt_blur_4, rt_blur_8;
+    ref_rt rt_blur_h_2, rt_blur_h_4, rt_blur_h_8;
+    ref_rt rt_smaa_edgetex, rt_smaa_blendtex;
+    ref_rt rt_dof;
     ref_rt rt_LUM_64; // 64bit, 64x64,	log-average in all components
     ref_rt rt_LUM_8; // 64bit, 8x8,		log-average in all components
 
@@ -176,6 +182,16 @@ private:
     ref_shader s_combine;
     ref_shader s_combine_msaa[8];
     ref_shader s_combine_volumetric;
+
+    // Anomaly PP chain (SMAA / DoF / gasmask / blur / bloom / lut / nightvision)
+    ref_shader s_pp_bloom;
+    ref_shader s_lut;
+    ref_shader s_nightvision;
+    ref_shader s_gasmask_dudv;
+    ref_shader s_gasmask_drops;
+    ref_shader s_smaa;
+    ref_shader s_dof;
+    ref_shader s_blur;
 
 public:
     ref_shader s_postprocess;
@@ -298,6 +314,16 @@ public:
     void phase_combine();
     void phase_combine_volumetric();
     void phase_pp();
+    // Anomaly PP chain (ported from Layers/xrRender/rendertarget_phase_*.cpp)
+    void mtl_init_pp_chain();
+    void phase_pp_bloom();
+    void phase_lut();
+    void phase_nightvision();
+    void phase_gasmask_dudv();
+    void phase_gasmask_drops();
+    void phase_smaa();
+    void phase_dof();
+    void phase_blur();
 #if 0 // kept for historical reasons
     void phase_flip();
 #endif

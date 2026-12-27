@@ -243,11 +243,23 @@ float ps_r2_dof_sky = 30; //    distance to sky
 float ps_r2_dof_kernel_size = 5.0f; //  7.0f
 
 // p4: AXR Lua unconditionally sets these monolith gasmask-tuning cvars
-// (rendertarget_phase_gasmask_drops/dudv consumers); the staged renderer has
-// no consumers yet, so back them with local storage to keep the commands
-// accepted (was 'Unknown command' spam) and the tuning values persistent.
-static Fvector4 p4_axr_mask_control = Fvector4().set(0, 0, 0, 0);
-static Fvector p4_axr_drops_control = Fvector().set(0, 1.15f, 0);
+// (rendertarget_phase_gasmask_drops/dudv consumers).
+Fvector4 ps_r2_mask_control = Fvector4().set(0, 0, 0, 0);
+Fvector ps_r2_drops_control = Fvector().set(0, 1.15f, 0);
+// Anomaly PP chain (SMAA / nightvision / pp bloom) — same defaults as the
+// monolith Layers/xrRender/xrRender_console.cpp.
+u32 ps_smaa_quality = 3;
+xr_token smaa_quality_token[] = {
+    { "off", 0 },
+    { "low", 1 },
+    { "medium", 2 },
+    { "high", 3 },
+    { "ultra", 4 },
+    { 0, 0 }
+};
+int ps_r2_nightvision = 0;
+Fvector4 ps_pp_bloom_thresh = { .7f, .8f, .9f, .0f };
+Fvector4 ps_pp_bloom_weight = { .33f, .33f, .33f, .0f };
 
 float ps_r3_dyn_wet_surf_near = 5.f; // 10.0f
 float ps_r3_dyn_wet_surf_far = 20.f; // 30.0f
@@ -982,11 +994,23 @@ void xrRender_initconsole()
 #if RENDER == R_R4
     CMD4(CCC_Integer, "r2_mt_render",       &ps_r2_mt_render,    0, 1);
 #endif
-    // p4: AXR gasmask tuning knobs (see p4_axr_* storage above); ranges match
-    // the monolith Layers/xrRender/xrRender_console.cpp registrations.
-    CMD4(CCC_Vector4, "r2_mask_control", &p4_axr_mask_control,
+    // Anomaly PP chain cvars (same names/ranges as the monolith
+    // Layers/xrRender/xrRender_console.cpp registrations).
+    CMD4(CCC_Vector4, "r2_mask_control", &ps_r2_mask_control,
          Fvector4().set(0, 0, 0, 0), Fvector4().set(10, 3, 1, 1));
-    CMD4(CCC_Vector3, "r2_drops_control", &p4_axr_drops_control,
-         Fvector().set(0, 0, 0), Fvector().set(1, 2, 1));
+    {
+        Fvector tw_min, tw_max;
+        tw_min.set(0, 0, 0);
+        tw_max.set(1, 2, 1);
+        CMD4(CCC_Vector3, "r2_drops_control", &ps_r2_drops_control, tw_min, tw_max);
+    }
+    CMD4(CCC_Integer, "r__nightvision", &ps_r2_nightvision, 0, 3);
+    {
+        Fvector4 twb_min = { 0.f, 0.f, 0.f, 0.f };
+        Fvector4 twb_max = { 1.f, 1.f, 1.f, 1.f };
+        CMD4(CCC_Vector4, "r__bloom_weight", &ps_pp_bloom_weight, twb_min, twb_max);
+        CMD4(CCC_Vector4, "r__bloom_thresh", &ps_pp_bloom_thresh, twb_min, twb_max);
+    }
+    CMD3(CCC_Token, "r2_smaa", &ps_smaa_quality, smaa_quality_token);
 }
 } // namespace xray::render::RENDER_NAMESPACE

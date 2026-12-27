@@ -159,6 +159,17 @@ namespace xray::metal
 					comment = code.substr(cpos);
 					code.erase(cpos);
 				}
+				// Preprocessor directives (#define SMAATexture2D(tex) sampler2D tex,
+				// etc.) are not sampler declarations — leave them for DXC.
+				{
+					const auto first = code.find_first_not_of(" \t");
+					if (first != std::string::npos && code[first] == '#')
+					{
+						out += line;
+						out += '\n';
+						continue;
+					}
+				}
 				std::smatch m;
 				if (std::regex_match(code, m, declRe))
 				{

@@ -48,15 +48,19 @@ Verified in-game on `k00_marsh` (day, night and storm weather):
 
 ## Known gaps
 
-- **Anomaly-specific post-processing is not ported**: SMAA, SSDO, depth of
-  field, LUT colour grading, night vision and gas-mask overlays. The renderer
-  runs the base r2 shader tree; Anomaly-only shaders that the engine can drive
-  as-is (3D PDA screen, scope lens, red-dot sights) are extracted from
-  `db/shaders.db0` at startup. Scope lens and red-dot shaders are present but
-  have not been checked in-game.
+- **Anomaly post-processing chain is ported** (`mtl_rendertarget_phase_pp_extra.cpp`):
+  SMAA (`r2_smaa`), DoF (`r2_dof_enable`), blur, gas-mask overlays
+  (`r2_mask_control`/`r2_drops_control`), pp bloom (`r__bloom_thresh`/`weight`),
+  LUT (`r2_lut`) and night vision (`r__nightvision`), wired into the combine
+  pass before combine_2 like the R3 combine. In Anomaly 1.5.3 the pp_bloom,
+  pp_lut, nightvision and post_processing shaders are stubs that return the
+  image unchanged; the real effects are SMAA, DoF, blur and the gas-mask
+  overlays. Scope lens and red-dot shaders are present but have not been
+  checked in-game.
 - **MetalFX is spatial only.** The HUD is upscaled with the scene. Temporal
   upscaling needs motion vectors and jitter, which the pipeline does not produce.
-- The sun flare still draws with a placeholder pixel shader.
+- The sun flare still draws with a placeholder pixel shader (the lens-flare
+  gradient quad shows a hard-edged tinted wedge when the sun is in view).
 - Lightning, particles, wallmarks and thermal/scope second-viewport effects have
   not been individually verified. Anomaly's `particles\*` l_shader aliases are
   deployed into `gamedata/shaders/r2/` from `engine/data/shader-overlay/r2-extra/`.

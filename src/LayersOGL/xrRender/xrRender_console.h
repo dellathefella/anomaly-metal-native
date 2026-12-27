@@ -14,6 +14,15 @@ extern ECORE_API xr_token qsmapsize_token[];
 extern ECORE_API u32 ps_r_ssao; //	=	0;
 extern ECORE_API xr_token qssao_token[];
 
+// Anomaly PP chain cvars (SMAA / DoF / gasmask / nightvision / pp bloom)
+extern ECORE_API u32 ps_smaa_quality;
+extern ECORE_API xr_token smaa_quality_token[];
+extern ECORE_API Fvector4 ps_r2_mask_control;
+extern ECORE_API Fvector ps_r2_drops_control;
+extern ECORE_API int ps_r2_nightvision;
+extern ECORE_API Fvector4 ps_pp_bloom_thresh;
+extern ECORE_API Fvector4 ps_pp_bloom_weight;
+
 extern ECORE_API u32 ps_r_ssao_mode;
 extern ECORE_API xr_token qssao_mode_token[];
 

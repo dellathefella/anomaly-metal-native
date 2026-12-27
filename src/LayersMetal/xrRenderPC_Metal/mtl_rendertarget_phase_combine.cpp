@@ -296,6 +296,28 @@ void CRenderTarget::phase_combine()
 
     RCache.set_Stencil(FALSE);
 
+    // Anomaly post-processing chain (ported from the R3 combine): blur, pp
+    // bloom, DoF, LUT, gasmask overlays, nightvision and SMAA all operate on
+    // rt_Generic_0 (the combine_1 output) before combine_2 reads it.
+    if (!_menu_pp)
+    {
+        phase_blur();
+        phase_pp_bloom();
+        if (ps_r2_ls_flags.test(R2FLAG_DOF))
+            phase_dof();
+        phase_lut();
+        if (ps_r2_mask_control.x > 0)
+        {
+            phase_gasmask_dudv();
+            phase_gasmask_drops();
+        }
+        if (ps_r2_nightvision > 0)
+            phase_nightvision();
+        if (ps_smaa_quality)
+            phase_smaa();
+        RCache.set_Stencil(FALSE);
+    }
+
     // PP enabled ?
     //	Render to RT texture to be able to copy RT even in windowed mode.
     BOOL PP_Complex = u_need_PP();

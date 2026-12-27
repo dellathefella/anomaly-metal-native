@@ -688,6 +688,13 @@ CRenderTarget::CRenderTarget()
         g_aa_AA.create(fvf_aa_AA, RImplementation.Vertex.Buffer(), RImplementation.QuadIB);
     }
 
+#if defined(USE_METAL)
+    // Anomaly post-processing chain (SMAA / DoF / gasmask / blur / pp bloom /
+    // LUT / nightvision): Metal-only RTs + blenders, see
+    // mtl_rendertarget_phase_pp_extra.cpp.
+    mtl_init_pp_chain();
+#endif
+
     // Build textures
     build_textures();
 

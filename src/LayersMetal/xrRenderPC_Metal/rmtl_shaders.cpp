@@ -483,6 +483,16 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
                 error = tr.error;
                 continue;
             }
+            if (const char* dd = getenv("XR_METAL_HSLD_DUMP"))
+            {
+                char dp[1024];
+                snprintf(dp, sizeof(dp), "%s/%s.%s.hlsl", dd, name, extension);
+                if (FILE* df = fopen(dp, "w"))
+                {
+                    fwrite(tr.hlsl.data(), 1, tr.hlsl.size(), df);
+                    fclose(df);
+                }
+            }
             // Feed the option matrix to the compiler (GL parity: rgl's
             // apply_options prepends #define lines). Many entries and code
             // paths exist only behind #ifdef SKIN_*/USE_R2_STATIC_SUN/..., so

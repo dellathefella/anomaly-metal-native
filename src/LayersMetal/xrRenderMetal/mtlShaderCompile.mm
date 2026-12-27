@@ -922,6 +922,38 @@ static std::string MtlPatchPosW(const std::string& msl, const char* name)
 		if (s_skyLogged.insert(name).second)
 			fprintf(stderr, "- xrMetal posw: patched sky %s\n", name);
 	}
+	// effects_sun.vs (lens flare quads): O.HPos = mul(m_VP, I.P) with a
+	// FLOAT3 POSITION decl -> w=0 drops the world translation and the quad
+	// collapses onto the origin (camera inside it -> hard-edged clipped wedge
+	// instead of the soft gradient glow). Always fix: drawn every sunny frame.
+	static const std::regex vpRe(R"(in\.in_var_POSITION \* _Globals\.m_VP)");
+	{
+		std::string s2 = std::regex_replace(s, vpRe,
+		                                    "float4(in.in_var_POSITION.xyz, 1.0) * _Globals.m_VP");
+		if (s2 != s)
+		{
+			static std::set<std::string> s_vpLogged;
+			if (s_vpLogged.insert(name).second)
+				fprintf(stderr, "- xrMetal posw: patched m_VP %s\n", name);
+			s = s2;
+		}
+	}
+	// effects_sun.vs also pins the flare quad to the far plane (z = w); with
+	// Metal's default depth-clip mode (clip) floating-point rounding on the
+	// huge gradient quad clips it along a straight line through the bright
+	// centre -> hard-edged wedge. Pull z just inside the far plane.
+	if (strstr(name, "effects_sun"))
+	{
+		static const std::regex zRe(R"((\w+)\.z = (\w+)\.w;)");
+		std::string s2 = std::regex_replace(s, zRe, "$1.z = $2.w * 0.9999;");
+		if (s2 != s)
+		{
+			static std::set<std::string> s_zLogged;
+			if (s_zLogged.insert(name).second)
+				fprintf(stderr, "- xrMetal posw: pulled far z %s\n", name);
+			s = s2;
+		}
+	}
 	if (!getenv("XR_P5_POSW"))
 		return s;
 	if (!strstr(name, "deffer") && !strstr(name, "impl") && !strstr(name, "tree") &&

@@ -321,13 +321,15 @@ void dxEnvironmentRender::RenderSky(CEnvironment& env)
 #endif
     RCache.Render(D3DPT_TRIANGLELIST, v_offset, 0, 12, i_offset, 20);
 
-#ifdef USE_OGL
-    // Sun must be rendered to generic0 only as it is done in DX
+#if defined(USE_OGL) || defined(USE_METAL)
+    // Sun must be rendered to generic0 only as it is done in DX (the sun PS
+    // writes COLOR0 only; on Metal/TBDR the unwritten generic1 attachment
+    // otherwise keeps garbage tile data that the bloom/luminance then reads).
     if (!RImplementation.o.msaa)
         RImplementation.Target->u_setrt(RCache, RImplementation.Target->rt_Generic_0, nullptr, nullptr, RImplementation.Target->rt_Base_Depth);
     else
         RImplementation.Target->u_setrt(RCache, RImplementation.Target->rt_Generic_0_r, nullptr, nullptr, RImplementation.Target->rt_MSAADepth);
-#endif // USE_OGL
+#endif // USE_OGL || USE_METAL
 
     // Sun
     RImplementation.rmNormal(RCache);
@@ -345,7 +347,7 @@ void dxEnvironmentRender::RenderSky(CEnvironment& env)
     env.eff_LensFlare->Render(TRUE, FALSE, FALSE);
 #endif // RENDER != R_R1
 
-#ifdef USE_OGL
+#if defined(USE_OGL) || defined(USE_METAL)
     // set low/hi RTs for clouds
     if (!RImplementation.o.msaa)
         RImplementation.Target->u_setrt(RCache, RImplementation.Target->rt_Generic_0, RImplementation.Target->rt_Generic_1, nullptr, RImplementation.Target->rt_Base_Depth);

@@ -48,6 +48,9 @@ public:
     void* pRT{};
     void* pZRT{};
     u32 target{};
+    // p7 shadow-map cascades: active array slice for writes / sampling.
+    int m_readSlice{};
+    int m_writeSlice{};
 #else
 #   error No graphics API selected or enabled!
 #endif

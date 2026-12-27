@@ -23,6 +23,7 @@ log = os.path.join(logdir, "metal_%s.log" % tag)
 binpath = os.path.join(root, "engine", "build-gl", "bin", "xr_3da")
 
 execs = []
+luas = []
 envs = []
 args = sys.argv[2:]
 i = 0
@@ -30,6 +31,9 @@ while i < len(args):
     if args[i] == "--exec":
         i += 1
         execs.append(args[i])
+    elif args[i] == "--lua":
+        i += 1
+        luas.append(args[i])
     else:
         envs.append(args[i])
     i += 1
@@ -101,6 +105,8 @@ time.sleep(10)
 print("l2:", mcp("exec snd_volume_eff 0"), flush=True)
 for e in execs:
     print("exec:", e, "->", mcp("exec " + e), flush=True)
+for c in luas:
+    print("lua:", c, "->", mcp("lua " + c), flush=True)
 
 
 def parse(s):

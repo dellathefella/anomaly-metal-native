@@ -34,8 +34,8 @@ The first launch compiles every shader and is slow; later launches load from
 Verified in-game on `k00_marsh` (day, night and storm weather):
 
 - World geometry, terrain texturing, grass, water, sky, fog, sun, sun shafts and
-  cascade sun shadows (verified with `XR_P5_FORCE_SUN=1`; the storm weather
-  legitimately has no sun)
+  cascade sun shadows (verified in clear daytime weather: blue sky, clouds,
+  sunlit terrain, grass; the storm weather legitimately has no sun)
 - Auto-exposure and bloom, stable while the camera moves
 - Dynamic objects: NPCs, mutants, items, physics props, attached weapons
 - First-person hands and weapons, aiming, tracers and hit sparks
@@ -43,6 +43,8 @@ Verified in-game on `k00_marsh` (day, night and storm weather):
 - Rain, and other world-space fixed-function effects
 - 2D UI, the scripted inventory (item icons), 2D PDA and the 3D in-hand PDA
 - MetalFX spatial upscaling (`r_metalfx_scale`, video options → MetalFX upscaling)
+- Hardware occlusion queries (MTLVisibilityResultBuffer) for lights and shadow
+  casters, without per-frame stalls
 
 ## Known gaps
 
@@ -54,17 +56,20 @@ Verified in-game on `k00_marsh` (day, night and storm weather):
   have not been checked in-game.
 - **MetalFX is spatial only.** The HUD is upscaled with the scene. Temporal
   upscaling needs motion vectors and jitter, which the pipeline does not produce.
-- **Occlusion queries are stubbed** (everything reports visible), so lights and
-  shadow casters are not occlusion-culled.
 - The sun flare still draws with a placeholder pixel shader.
 - Lightning, particles, wallmarks and thermal/scope second-viewport effects have
   not been individually verified. Anomaly's `particles\*` l_shader aliases are
   deployed into `gamedata/shaders/r2/` from `engine/data/shader-overlay/r2-extra/`.
 - Fixed in the current tree: the right-edge black band (transposed `Fmatrix`
   constants), the empty sun/shadow path (depth-compare sampler guard, shadow VS
-  `w=1`, cascade clip-z remap, pass constant-table assignment), and the
-  storm-weather dark sky (data-correct). Verified in-game with
-  `XR_P5_FORCE_SUN=1`.
+  `w=1`, cascade clip-z remap, pass constant-table assignment), the
+  storm-weather dark sky (data-correct), the `combine_1_nomsaa` DXC compile
+  failure (`ssao.ps` inner `dir` shadowing), the missing `accum_sun.vs` (sun
+  volume VS), the sun-shadow cascade slices (2D array `rt_smap_depth` with
+  per-slice write/read views), the sky cube `POSITION.w` (sky2.vs), and the
+  save-load crash (`xr_meet.script:592`): the client spawn order now sends the
+  actor (ID 0) first, and `play_delayed_callbacks` is no longer an unresolved
+  inline symbol.
 
 ## Settings
 
@@ -106,6 +111,15 @@ touching the backend.
   only the first element used to be uploaded.
 - **Script numbers → unsigned** go through `int64` in luabind so negative
   colours wrap as on x86 instead of saturating to 0 on ARM64.
+- **Shadow-map cascades are a 2D array.** `rt_smap_depth` has one slice per sun
+  cascade; `CRT::set_slice_write` / `set_slice_read` record the active slice and
+  the Metal pass manager attaches / binds a 2D view of that slice
+  (`MetalDevice::TextureSliceView`). Without it all three cascades overwrite
+  slice 0 and the near/middle cascades sample the far cascade's depth.
+- **Client spawn order.** `xrS_entities` is `std::unordered_map` on macOS
+  (libc++ iterates in reverse insertion order, unlike MSVC's `stdext::hash_map`
+  bucket order). `xrServer::SendConnectionData` now spawns the actor (ID 0)
+  first so Anomaly's NPC `net_spawn` scripts see `db.actor`.
 
 ## Testing
 

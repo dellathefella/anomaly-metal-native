@@ -907,30 +907,40 @@ static std::string MtlPatchNoLight(const std::string& msl, const char* name)
 // and geometry collapses to a radial fan from the camera origin.
 static std::string MtlPatchPosW(const std::string& msl, const char* name)
 {
-	if (!getenv("XR_P5_POSW") || !name)
+	if (!name)
 		return msl;
+	// sky2.vs: (POSITION * 1000.0) * m_WVP — the DX9 decl stores POSITION as
+	// float3, so the float4 MSL input's .w is the packed color bytes (not 1).
+	// The sky cube then gets a garbage clip w and renders distorted/clipped.
+	// Always fix this one: the sky is drawn every frame.
+	static const std::regex skyRe(R"(in\.in_var_POSITION \* 1000\.0)");
+	std::string s = std::regex_replace(msl, skyRe,
+	                                   "float4(in.in_var_POSITION.xyz, 1.0) * 1000.0");
+	if (s != msl)
+	{
+		static std::set<std::string> s_skyLogged;
+		if (s_skyLogged.insert(name).second)
+			fprintf(stderr, "- xrMetal posw: patched sky %s\n", name);
+	}
+	if (!getenv("XR_P5_POSW"))
+		return s;
 	if (!strstr(name, "deffer") && !strstr(name, "impl") && !strstr(name, "tree") &&
 	    !strstr(name, "water") && !strstr(name, "sky"))
-		return msl;
+		return s;
 	static const std::regex wvpRe(R"(in\.in_var_POSITION \* _Globals\.m_WVP)");
 	static const std::regex wvRe(R"(in\.in_var_POSITION \* _Globals\.m_WV)");
 	// detail/impl VS: dot(array[inst], POSITION) uses POSITION.w as the
 	// homogeneous coordinate; garbage w distorts the instance transform.
 	static const std::regex dotRe(R"(, in\.in_var_POSITION\))");
-	// sky2.vs: (POSITION * 1000.0) * m_WVP — POSITION.w is the packed color
-	// bytes when the decl is float3, collapsing the sky cube.
-	static const std::regex skyRe(R"(in\.in_var_POSITION \* 1000\.0)");
-	std::string s = std::regex_replace(msl, wvpRe,
-	                                   "float4(in.in_var_POSITION.xyz, 1.0) * _Globals.m_WVP");
+	s = std::regex_replace(s, wvpRe,
+	                       "float4(in.in_var_POSITION.xyz, 1.0) * _Globals.m_WVP");
 	s = std::regex_replace(s, wvRe,
 	                       "float4(in.in_var_POSITION.xyz, 1.0) * _Globals.m_WV");
 	s = std::regex_replace(s, dotRe,
 	                       ", float4(in.in_var_POSITION.xyz, 1.0))");
-	s = std::regex_replace(s, skyRe,
-	                       "float4(in.in_var_POSITION.xyz, 1.0) * 1000.0");
 	static std::set<std::string> s_poswLogged;
-	if (s != msl && s_poswLogged.insert(name ? name : "?").second)
-		fprintf(stderr, "- xrMetal posw: patched %s\n", name ? name : "?");
+	if (s != msl && s_poswLogged.insert(name).second)
+		fprintf(stderr, "- xrMetal posw: patched %s\n", name);
 	return s;
 }
 
@@ -950,7 +960,7 @@ bool MetalCompileStage(MtlStageRefl& out, std::string* outMsl, char target, cons
 	{
 		error = res.error.empty() ? "DXC compile failed" : res.error;
 		if (!res.messages.empty())
-			error += " | " + res.messages.substr(0, 512);
+			error += " | " + res.messages; // full diagnostics (warnings + error)
 		return false;
 	}
 

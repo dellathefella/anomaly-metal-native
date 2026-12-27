@@ -14,7 +14,11 @@
 #include "profiler.h"
 #include "stalker_movement_manager_smart_cover.h"
 
-IC void CStalkerAnimationManager::play_delayed_callbacks()
+// p7: defined in this .cpp but called from ai_stalker.cpp; `IC` (inline) lets
+// the compiler skip emitting the out-of-line definition here while the caller
+// still emits an external reference, leaving an unresolved symbol that the
+// lazy binder resolves to 0 -> SIGSEGV on the first AI update after load.
+void CStalkerAnimationManager::play_delayed_callbacks()
 {
 	if (m_call_script_callback)
 	{

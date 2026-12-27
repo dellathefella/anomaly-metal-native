@@ -108,6 +108,9 @@ void MtlConstWrite(uint32_t stage, uint32_t offset, uint32_t size, const void* d
 // CTexture::apply_normal/apply_seq record the stage binding here (pSurface).
 void MtlRecordTextureStage(uint32_t stage, void* texture);
 void MtlClearTextureStages();
+// p7 shadow-map cascades: active array slice for render-pass writes / sampling.
+void MtlSetSliceWrite(void* tex, int slice);
+void MtlSetSliceRead(void* tex, int slice);
 
 // --- draw ----------------------------------------------------------------------
 // Topology already translated (0=point,1=linelist,2=linestrip,3=trilist,

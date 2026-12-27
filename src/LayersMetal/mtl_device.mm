@@ -897,20 +897,29 @@ namespace xray::metal
 		if (!queue)
 			return;
 		id<MTLCommandBuffer> cb = [queue commandBuffer];
-		MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor new];
-		rpd.depthAttachment.texture = tex;
-		rpd.depthAttachment.loadAction = MTLLoadActionClear;
-		rpd.depthAttachment.storeAction = MTLStoreActionStore;
-		rpd.depthAttachment.clearDepth = 1.0;
-		if (tex.pixelFormat == MTLPixelFormatDepth32Float_Stencil8)
+		const NSUInteger slices = tex.textureType == MTLTextureType2DArray ? tex.arrayLength : 1;
+		for (NSUInteger sl = 0; sl < slices; sl++)
 		{
-			rpd.stencilAttachment.texture = tex;
-			rpd.stencilAttachment.loadAction = MTLLoadActionClear;
-			rpd.stencilAttachment.storeAction = MTLStoreActionStore;
-			rpd.stencilAttachment.clearStencil = 0;
+			id<MTLTexture> t = tex;
+			if (slices > 1)
+				t = (__bridge id<MTLTexture>)TextureSliceView((__bridge void*)tex, (uint32_t)sl);
+			if (!t)
+				continue;
+			MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor new];
+			rpd.depthAttachment.texture = t;
+			rpd.depthAttachment.loadAction = MTLLoadActionClear;
+			rpd.depthAttachment.storeAction = MTLStoreActionStore;
+			rpd.depthAttachment.clearDepth = 1.0;
+			if (t.pixelFormat == MTLPixelFormatDepth32Float_Stencil8)
+			{
+				rpd.stencilAttachment.texture = t;
+				rpd.stencilAttachment.loadAction = MTLLoadActionClear;
+				rpd.stencilAttachment.storeAction = MTLStoreActionStore;
+				rpd.stencilAttachment.clearStencil = 0;
+			}
+			id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rpd];
+			[e endEncoding];
 		}
-		id<MTLRenderCommandEncoder> e = [cb renderCommandEncoderWithDescriptor:rpd];
-		[e endEncoding];
 		[cb commit];
 		[cb waitUntilCompleted];
 	}

@@ -23,8 +23,16 @@ CRT::~CRT()
     RImplementation.Resources->_DeleteRT(this);
 }
 
-void CRT::set_slice_read(int slice) {}
-void CRT::set_slice_write(u32 context_id, int slice) {}
+void CRT::set_slice_read(int slice)
+{
+    m_readSlice = slice;
+    MtlSetSliceRead(pRT, slice);
+}
+void CRT::set_slice_write(u32 context_id, int slice)
+{
+    m_writeSlice = slice;
+    MtlSetSliceWrite(pRT, slice);
+}
 
 void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount /*= 1*/, u32 slices_num /*=1*/, Flags32 /*flags = {}*/)
 {
@@ -63,12 +71,23 @@ void CRT::create(LPCSTR Name, u32 w, u32 h, D3DFORMAT f, u32 SampleCount /*= 1*/
     }
 
     // framebufferOnly=false: every r2 RT is sampled back as a texture.
-    pRT = HW.MtlDev.NewTexture2D(w, h, 1, mtlFmt, /*fbOnly*/ false, /*readable*/ true);
+    // p7 shadow-map cascades: rt_smap_depth requests one slice per sun cascade
+    // (slices_num = R__NUM_SUN_CASCADES); create a 2D array texture so each
+    // cascade keeps its own shadow map.
+    n_slices = slices_num ? slices_num : 1;
+    if (n_slices > 1)
+        pRT = HW.MtlDev.NewTexture2DArray(w, h, n_slices, 1, mtlFmt, /*fbOnly*/ false, /*readable*/ true);
+    else
+        pRT = HW.MtlDev.NewTexture2D(w, h, 1, mtlFmt, /*fbOnly*/ false, /*readable*/ true);
     if (!pRT)
     {
         Msg("! Metal CRT '%s': texture create failed (%ux%u fmt %u)", Name, w, h, mtlFmt);
         return;
     }
+    m_readSlice = 0;
+    m_writeSlice = 0;
+    MtlSetSliceRead(pRT, 0);
+    MtlSetSliceWrite(pRT, 0);
     // p6 leakbeat: RT creation telemetry — hunt for per-frame recreation of
     // named r2 targets (the unbounded liveTexMB growth).
     static int s_crtN = 0;

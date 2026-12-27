@@ -511,6 +511,14 @@ HRESULT CRender::shader_compile(pcstr name, IReader* fs, pcstr pFunctionName,
         }
         if (!compiled)
         {
+            // XR_METAL_SHADERERR=<path>: write the full DXC diagnostics (the
+            // log line splits at newlines and can hide the actual error).
+            if (const char* ep = getenv("XR_METAL_SHADERERR"))
+                if (FILE* ef = fopen(ep, "w"))
+                {
+                    fprintf(ef, "%s (%s):\n%s\n", name, pTarget, error.c_str());
+                    fclose(ef);
+                }
             Msg("! Metal shader compile FAILED: %s (%s): %s", name, pTarget, error.c_str());
             for (const auto& note : tr.notes)
                 Msg("    note: %s", note.c_str());

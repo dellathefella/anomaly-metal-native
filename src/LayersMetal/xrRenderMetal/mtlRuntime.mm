@@ -65,6 +65,22 @@ static id<MTLBuffer> g_visE13 = nil;
 static id<MTLBuffer> g_visLiveBuf = nil;
 // launch279b: fragment counter for the live $user$accum pass (sun canary)
 static id<MTLBuffer> g_visAccumBuf = nil;
+// p7 occlusion queries: one shared visibility-result buffer, 8-byte slot per
+// query. Slots are recycled through g_occFree; g_occNext is the high-water mark.
+static const uint32_t kMtlOccSlots = 8192;
+static id<MTLBuffer> g_occBuf = nil;
+static std::vector<uint32_t> g_occFree;
+static uint32_t g_occNext = 0;
+// p7 shadow-map cascades: rt_smap_depth is a 2D array (one slice per sun
+// cascade). CRT::set_slice_write/read record the active slice here; the pass
+// manager attaches / binds a 2D view of that slice (TextureSliceView).
+static std::map<void*, int> g_sliceWrite;
+static std::map<void*, int> g_sliceRead;
+static int MtlSliceOf(const std::map<void*, int>& m, void* tex)
+{
+	auto it = m.find(tex);
+	return it == m.end() ? 0 : it->second;
+}
 // p5 diag: RT texture pointer -> creation name ("$user$position" etc.), so the
 // periodic content scan can attribute dead render targets to R2 phases.
 // (launch166: definition moved above MtlPassManager for the VIS gate.)
@@ -324,6 +340,8 @@ static void MtlInstallValidationGuard()
 
 namespace xray::render::RENDER_NAMESPACE
 {
+void MtlSetSliceWrite(void* tex, int slice) { if (tex) g_sliceWrite[tex] = slice; }
+void MtlSetSliceRead(void* tex, int slice) { if (tex) g_sliceRead[tex] = slice; }
 uint64_t MtlDbgDrawStats(int idx)
 {
 	switch (idx)
@@ -539,6 +557,12 @@ fragment Fill4 xrred4_ps()
 		void* pendingMatTex = nullptr;      // p5 launch231: volume material bound to sun
 		void* pendingSmapTex = nullptr;     // p5 launch232: sampled sun shadow map
 
+		// p7 occlusion query state: when occActive, the live encoder counts
+		// fragments into g_occBuf slot occSlot.
+		bool occActive = false;
+		uint32_t occSlot = 0;
+		void* occCur = nullptr;
+
 		// Built-ins
 		id<MTLFunction> blitVs = nil, blitPs = nil, fillPs = nil;
 		id<MTLLibrary> blitLib = nil; // p6: kept for MRT fill entries
@@ -562,6 +586,14 @@ fragment Fill4 xrred4_ps()
 	{
 		static MtlPassManager m;
 		return m;
+	}
+
+	static id<MTLTexture> MtlSliceView(void* tex, int slice)
+	{
+		id<MTLTexture> t = (__bridge id<MTLTexture>)tex;
+		if (!t || t.textureType == MTLTextureType2D)
+			return t;
+		return (__bridge id<MTLTexture>)PM().dev->TextureSliceView(tex, (uint32_t)slice);
 	}
 
 	void MtlPassManager::initBuiltins()
@@ -3078,6 +3110,14 @@ id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)dev->Queue();
 		if (zb)
 		{
 			id<MTLTexture> tex = (__bridge id<MTLTexture>)zb;
+			// p7 shadow-map cascades: a 2D array depth target (rt_smap_depth)
+			// is attached through a 2D view of the active write slice.
+			if (tex.textureType == MTLTextureType2DArray)
+			{
+				id<MTLTexture> sv = MtlSliceView(zb, MtlSliceOf(g_sliceWrite, zb));
+				if (sv)
+					tex = sv;
+			}
 			// p5 DIAG (launch152): every depth texture attached to a pass, once.
 			{
 				static std::vector<void*> s_zbSeen;
@@ -3213,9 +3253,16 @@ id<MTLCommandQueue> q = (__bridge id<MTLCommandQueue>)dev->Queue();
 				visAttached = YES;
 			}
 		}
+		// p7 occlusion query: the shared visibility buffer must be attached to
+		// every pass that can carry a query; the counting mode is re-applied
+		// on the fresh encoder below.
+		if (occActive && g_occBuf)
+			rpd.visibilityResultBuffer = g_occBuf;
 		MtlInstallValidationGuard(); // render-thread first encoder
 		enc = [cb renderCommandEncoderWithDescriptor:rpd];
-		if (visAttached) // mode WITHOUT an attached buffer = validation abort (launch171)
+		if (occActive && g_occBuf)
+			[enc setVisibilityResultMode:MTLVisibilityResultModeCounting offset:occSlot * 8];
+		else if (visAttached) // mode WITHOUT an attached buffer = validation abort (launch171)
 			[enc setVisibilityResultMode:MTLVisibilityResultModeCounting offset:0];
 		g_dbgEncoders++;
 		identityDirty = false;
@@ -4544,6 +4591,13 @@ void MtlClearDepth(void* zb, float depth, int stencil)
 	pm.endEncoder();
 	MTLRenderPassDescriptor* rpd = [MTLRenderPassDescriptor new];
 	id<MTLTexture> tex = (__bridge id<MTLTexture>)zb;
+	// p7 shadow-map cascades: clear only the active write slice of an array.
+	if (tex.textureType == MTLTextureType2DArray)
+	{
+		id<MTLTexture> sv = MtlSliceView(zb, MtlSliceOf(g_sliceWrite, zb));
+		if (sv)
+			tex = sv;
+	}
 	rpd.depthAttachment.texture = tex;
 	rpd.depthAttachment.loadAction = MTLLoadActionClear;
 	rpd.depthAttachment.storeAction = MTLStoreActionStore;
@@ -5087,7 +5141,19 @@ void MtlRecordTextureStage(uint32_t stage, void* texture)
 			Log("* p5 s0rec: %s (%s)", key.c_str(), texture ? "tex" : "NULL");
 	}
 	if (stage < kMaxStage)
+	{
+		// p7 shadow-map cascades: bind a 2D view of the active read slice of
+		// an array texture (rt_smap_depth), so the depth2d MSL taps read the
+		// cascade's own shadow map instead of slice 0.
+		id<MTLTexture> t = (__bridge id<MTLTexture>)texture;
+		if (t && t.textureType == MTLTextureType2DArray)
+		{
+			id<MTLTexture> sv = MtlSliceView(texture, MtlSliceOf(g_sliceRead, texture));
+			if (sv)
+				texture = (__bridge void*)sv;
+		}
 		PM().stageTex[stage] = texture;
+	}
 }
 
 void MtlClearTextureStages()
@@ -8910,43 +8976,147 @@ void MtlDrawArrays(uint32_t topology, uint32_t startV, uint32_t indexCount, cons
 	EmitDraw(PM(), ds, topology, indexCount, 0, 0, startV, false);
 }
 
-// --- occlusion queries (v1: conservative) ------------------------------------------
+// --- occlusion queries -------------------------------------------------------------
+// p7: real hardware occlusion counting through MTLVisibilityResultBuffer. One
+// shared 8-byte-per-slot buffer is attached to every pass while a query is
+// active; Begin/End toggle MTLVisibilityResultModeCounting on the live encoder
+// (ensureEncoder re-applies it when the pass is split). The result is read
+// back from the shared buffer once the command buffer that encoded the query
+// has completed; until then GetData reports S_FALSE (pending).
 namespace
 {
 	struct MtlQuery
 	{
-		uint64_t result;
+		uint32_t slot = UINT32_MAX;
+		id<MTLCommandBuffer> cb = nil;
+		bool begun = false;
+		bool ended = false;
 	};
+	static std::vector<uint32_t> g_occRetired; // slots whose CB may still be in flight
+
+	static void OccEnsureBuf()
+	{
+		if (g_occBuf)
+			return;
+		g_occBuf = [(__bridge id<MTLDevice>)PM().dev->Device()
+		    newBufferWithLength:(NSUInteger)kMtlOccSlots * 8
+		                options:MTLResourceStorageModeShared];
+	}
+
+	static uint32_t OccAllocSlot()
+	{
+		// Retired slots become reusable once their command buffer has completed.
+		for (size_t i = 0; i < g_occRetired.size();)
+		{
+			const uint32_t s = g_occRetired[i];
+			if (s < g_occNext)
+			{
+				// We only know a slot is safe once no query references it; the
+				// release path puts slots here only after the CB completed, so
+				// every entry is safe to recycle.
+				g_occFree.push_back(s);
+				g_occRetired.erase(g_occRetired.begin() + i);
+			}
+			else
+				++i;
+		}
+		if (!g_occFree.empty())
+		{
+			const uint32_t s = g_occFree.back();
+			g_occFree.pop_back();
+			return s;
+		}
+		if (g_occNext >= kMtlOccSlots)
+			return UINT32_MAX;
+		return g_occNext++;
+	}
 }
 
 void* MtlCreateOcclusionQuery()
 {
-	MtlQuery* q = new MtlQuery{ 0 };
+	OccEnsureBuf();
+	if (!g_occBuf)
+		return nullptr;
+	MtlQuery* q = new MtlQuery{};
+	q->slot = OccAllocSlot();
+	if (q->slot == UINT32_MAX)
+	{
+		delete q;
+		return nullptr;
+	}
 	return q;
 }
 
 void MtlReleaseOcclusionQuery(void* query)
 {
-	delete (MtlQuery*)query;
+	MtlQuery* q = (MtlQuery*)query;
+	if (!q)
+		return;
+	if (q->slot != UINT32_MAX)
+	{
+		if (!q->cb || q->cb.status == MTLCommandBufferStatusCompleted)
+			g_occFree.push_back(q->slot);
+		else
+			g_occRetired.push_back(q->slot);
+	}
+	delete q;
 }
 
-void MtlBeginOcclusionQuery(void*) { }
-void MtlEndOcclusionQuery(void*) { }
+void MtlBeginOcclusionQuery(void* query)
+{
+	MtlQuery* q = (MtlQuery*)query;
+	if (!q || q->slot == UINT32_MAX)
+		return;
+	MtlPassManager& pm = PM();
+	if (pm.occActive) // a previous query was never ended — close it first
+		MtlEndOcclusionQuery(nullptr);
+	// A new query needs a fresh result: zero the slot on the CPU before the GPU
+	// writes it. (The shared buffer is CPU-writable; the GPU write happens in
+	// this command buffer, after this store.)
+	*(volatile uint64_t*)((uint8_t*)g_occBuf.contents + size_t(q->slot) * 8) = 0;
+	q->cb = pm.cb;
+	q->begun = true;
+	q->ended = false;
+	pm.occActive = true;
+	pm.occSlot = q->slot;
+	pm.occCur = q;
+	if (pm.enc)
+		[pm.enc setVisibilityResultMode:MTLVisibilityResultModeCounting offset:q->slot * 8];
+}
+
+void MtlEndOcclusionQuery(void* query)
+{
+	MtlQuery* q = (MtlQuery*)query;
+	MtlPassManager& pm = PM();
+	if (!pm.occActive)
+	{
+		if (q)
+			q->ended = true;
+		return;
+	}
+	if (q && pm.occCur != q)
+		return; // not the active query
+	if (MtlQuery* cur = (MtlQuery*)pm.occCur)
+		cur->ended = true;
+	pm.occActive = false;
+	pm.occCur = nullptr;
+	if (pm.enc)
+		[pm.enc setVisibilityResultMode:MTLVisibilityResultModeDisabled offset:0];
+}
 
 int32_t MtlGetQueryDataStatus(void* query, void* data, uint32_t dataSize)
 {
-	// launch177 post-mortem: returning S_FALSE forever made r__occlusion's
-	// GetData loop spin 500 ms per query; smapvis flushoccq issues hundreds
-	// per frame -> multi-minute stall -> engine exception termination
-	// (~1 min after level load, launches 175/177). Answer READY with 1
-	// fragment = nothing occlusion-culled (conservative, same intent as the
-	// v1 stub). Real MTLCounterSampleBuffer resolution still lands with p5 t3.
 	if (!query || !data || dataSize < 4)
 		return 2; // E_FAIL
-	// "Visible" must clear the callers' thresholds: light::vis_update and
-	// smapvis test `fragments > cullfragments` (4), so the old answer of 1
-	// fragment culled every shadow-casting light (torch, lamps) as invisible.
-	*(uint32_t*)data = 0x10000;
+	MtlQuery* q = (MtlQuery*)query;
+	if (!q->begun || !q->ended || !q->cb)
+		return 1; // S_FALSE — not encoded yet
+	if (q->cb.status != MTLCommandBufferStatusCompleted)
+		return 1; // S_FALSE — still in flight
+	const uint64_t v = *(const uint64_t*)((const uint8_t*)g_occBuf.contents + size_t(q->slot) * 8);
+	// D3D9 occlusion queries report the sample count; the callers compare
+	// against small thresholds (4) and treat 0 as fully occluded.
+	*(uint32_t*)data = (uint32_t)(v > 0xffffffffull ? 0xffffffffu : v);
 	return 0; // S_OK — data ready
 }
 } // namespace xray::render::RENDER_NAMESPACE

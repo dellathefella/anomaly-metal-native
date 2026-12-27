@@ -80,7 +80,25 @@ void xrServer::SendConnectionData(IClient* _CL)
 	// Replicate current entities on to this client
 	xrS_entities::iterator I = entities.begin(), E = entities.end();
 	for (; I != E; ++I) I->second->net_Processed = FALSE;
-	for (I = entities.begin(); I != E; ++I) Perform_connect_spawn(I->second, CL, P);
+	// p7: xrS_entities is std::unordered_map on macOS, whose iteration order
+	// is the reverse of insertion order (libc++), unlike MSVC's stdext::hash_map
+	// (bucket order, actor ID 0 first). On save load the actor's spawn packet
+	// must reach the client before NPC spawn packets: Anomaly's NPC net_spawn
+	// scripts (xr_meet.init_meet) read db.actor, which actor_binder:net_spawn
+	// sets. Spawn the actor (ID 0) first, then the rest in their existing order
+	// (smart terrains etc. keep the order the scripts expect).
+	CSE_Abstract* actor = nullptr;
+	for (I = entities.begin(); I != E; ++I)
+		if (I->second->ID == 0)
+		{
+			actor = I->second;
+			break;
+		}
+	if (actor)
+		Perform_connect_spawn(actor, CL, P);
+	for (I = entities.begin(); I != E; ++I)
+		if (I->second != actor)
+			Perform_connect_spawn(I->second, CL, P);
 
 	// Start to send server logo and rules
 	SendServerInfoToClient(CL->ID);
